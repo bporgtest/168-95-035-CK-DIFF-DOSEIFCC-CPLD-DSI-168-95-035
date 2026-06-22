@@ -1,0 +1,211 @@
+MODULE DMU_CHA
+
+TITLE 'DMU CHA CPLD'
+
+//===============================================================================
+//
+//  Channel A Control CPLD for Accuray Orion DIIF
+//  Device:   XC9572XL-15VQ44 (QFP44)
+//
+//  Tool:   Xilinx Webpack V3.2
+//
+//  Revision History:
+//
+//    2/26/07  - Created  S. Taylor
+//
+//===============================================================================
+
+DECLARATIONS
+
+//--------------------------------
+//   Pin Declarations
+//--------------------------------
+
+
+
+    CLKIN       pin     1;   "32.000mhz Clock input (GCLK3)
+    RST         pin    33;   "Reset Input (1=Reset)
+    CH_A_IN     pin     5;   "Channel A input                         
+    !FAULT_IN   pin     6;   "Fault Status Input
+
+
+    CH_A_OUT    pin    37 istype 'com';   "Channel A output
+    CH_A_TST    pin    42 istype 'com';   "Channel A Test Output
+    CLK_OUT     pin    40 istype 'com';   "2khz clock output
+    !FAULT_OUT  pin    38 istype 'com';   "Fault Output
+//    DAT1        pin    41 istype 'com';   "data to FPGA (not currently used)
+
+    TP56        pin    12 istype 'com';   "Test Output
+    TP57        pin    13 istype 'com';   "Test Output
+
+    // TEST Switch: 3 LSB of Rotary Test SW17 - ADJ C
+    TP60        pin    28;   "Test SW0
+    TP59        pin    29;   "Test SW1
+    TP58        pin    30;   "Test SW2
+    TEST_SW = [!TP58, !TP59, !TP60];   
+
+    PIN22       pin    22 istype 'com';   "Test Output (corner pin)
+    PIN23       pin    23 istype 'com';   "Test Output (corner pin)
+    PIN34       pin    34 istype 'com';   "Test Output (corner pin)
+    PIN44       pin    44 istype 'com';   "Test Output (corner pin)
+
+//--------------------------------
+//   Internal Nodes 
+//--------------------------------
+
+
+    CK16M   node istype 'reg_T keep';
+    CK8M    node istype 'reg_T keep';
+    CK4M    node istype 'reg_T keep';
+    CK2M    node istype 'reg_T keep';
+    CK1M    node istype 'reg_T keep';
+
+
+    CK8..CK0 node istype 'reg buffer keep';
+    CK = [CK8..CK0];
+    CK2K    node istype 'reg_T keep';        "2.000Khz
+
+    DN1     node istype 'reg buffer keep';   "down count Q1    
+    DN2     node istype 'reg buffer keep';   "down count Q2
+    UP1     node istype 'reg buffer keep';   "up count Q2
+    UP2     node istype 'reg buffer keep';   "up count Q2
+    
+    STRETCH7..STRETCH0 node istype 'reg buffer keep';
+    STRETCH = [STRETCH7..STRETCH0];
+
+    STR_3    node istype 'com';     "Stretch Node 3
+    STR_4    node istype 'com';     "Stretch Node 4
+    STR_4Q   node istype 'reg buffer keep';    
+    STR_10   node istype 'com';     "Stretch Node 10
+    ZEROCNT  node istype 'com';     "1=Stretch Cnt is Zero
+
+    CNT_ENB  node istype 'com';     "Counter Enable
+    CNT_UP   node istype 'com';     "1=Count UP, 0=Cnt Down
+    
+   
+//--------------------------------
+//   EQUATIONS
+//--------------------------------
+
+EQUATIONS
+
+
+    // Divide 32.000mhz down to 2.000mhz
+    //
+    CK16M.T = 1;       // 16.0000mHz
+    CK16M.CLK = CLKIN;
+    CK16M.ACLR = RST;
+
+    CK8M.T = CK16M;    // 8.0000mHz
+    CK8M.CLK = CLKIN;
+    CK8M.ACLR = RST;
+
+    CK4M.T = CK16M & CK8M;    // 4.0000mHz
+    CK4M.CLK = CLKIN;
+    CK4M.ACLR = RST;
+
+    CK2M.T = CK16M & CK8M & CK4M;    // 2.0000mHz
+    CK2M.CLK = CLKIN;
+    CK2M.ACLR = RST;
+
+    CK1M.T = CK16M & CK8M & CK4M & CK2M;    // 1.0000mHz
+    CK1M.CLK = CLKIN;
+    CK1M.ACLR = RST;
+
+    //
+    //  1.0000mhz / 250 = 4000 hz 
+    // 
+    WHEN (CK != 0) THEN {
+        CK := CK - 1;
+    }
+    ELSE {
+        " HiLo Test
+        WHEN (TEST_SW == 2) THEN
+            CK := 262;   "5% high
+        ELSE WHEN (TEST_SW == 3) THEN
+            CK := 237;   "5% low
+        ELSE  
+            CK := 250;   "Normal
+    }
+    CK.CLK = CK1M;
+    CK.ACLR = RST;
+
+    // Finally 2.000kHz square wave
+    CK2K.T = (CK == 0);
+    CK2K.CLK = CK1M;
+    CK2K.ACLR = RST;
+
+
+    // Count Down
+    DN1 := CK2K;
+    DN1.CLK = CK1M;
+    DN1.ACLR = RST;
+
+    DN2 := DN1;
+    DN2.CLK = CK1M;
+    DN2.ACLR = RST;
+
+    // Count Up
+    UP1 := CH_A_IN;
+    UP1.CLK = CK1M;
+    UP1.ACLR = RST;
+
+    UP2 := UP1;
+    UP2.CLK = CK1M;         
+    UP2.ACLR = RST;
+
+    STR_3 = DN1 & !DN2 & !CK1M;
+    STR_4 = STR_3 & CK2M;
+    STR_10 = UP1 & !UP2 & CK1M;
+    CNT_ENB = STR_10 # (STR_3 & !ZEROCNT);
+    CNT_UP = CK1M;   "1=UP, 0=Down
+    ZEROCNT = (STRETCH == 0);
+
+    //  8-bit Up/Down Counter
+    WHEN (CNT_ENB & CNT_UP) THEN {
+        STRETCH := STRETCH + 1;
+    }
+    ELSE WHEN (CNT_ENB & !CNT_UP) THEN {
+        STRETCH := STRETCH - 1;
+    }
+    ELSE {  // Hold
+        STRETCH := STRETCH;
+    }    
+    STRETCH.CLK = CK2M;
+    STRETCH.ACLR = RST;
+
+
+    STR_4Q := !ZEROCNT;
+    STR_4Q.CLK = STR_4;
+    STR_4Q.ACLR = RST;
+
+
+    CH_A_OUT = STR_4Q & DN2;
+    CH_A_TST = CH_A_OUT.pin;
+
+
+    CLK_OUT = CK2K & !RST;        "2.000Khz 
+
+    WHEN (TEST_SW == 0) THEN  // Normal Mode - Enable Fault
+        FAULT_OUT = FAULT_IN;
+    ELSE   // TEST mode - disable FAULT
+        FAULT_OUT = 0;
+    
+
+    // Testpoint outputs (anded with RST to avoid node collapsing)
+//    TP56 = CK2M & !RST;
+//    TP58 = STR_10 & !RST;
+//    TP59 = ZEROCNT & !RST;
+//    TP60 = CNT_ENB & !RST;
+//    PIN22 = STRETCH0 & !RST;
+//    PIN23 = STR_3 & !RST;
+
+    TP56 = STR_10 & !RST;
+    TP57 = CK1M & !RST;
+    PIN22 = ZEROCNT & !RST;
+    PIN23 = STR_3 & !RST;
+    PIN34 = CNT_ENB & !RST;
+    PIN44 = STRETCH0 & !RST;
+
+END
+
